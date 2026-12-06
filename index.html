@@ -30,8 +30,13 @@ body.view #wrap{display:flex}
 #kb{display:none;flex:none;padding:4px;background:#15181b}
 body.view.kb #kb{display:block}
 .r{display:flex;gap:3px;margin-bottom:3px}
+.r:last-child{margin-bottom:0}
 .r button{flex:1 1 0;min-width:0;min-height:38px;padding:0;font-size:12px;border-radius:6px}
 .r button.down{background:#1f6feb}
+/* 화면 높이가 낮을 때(폰 가로) 키보드를 납작하게 */
+@media(max-height:480px){.r button{min-height:26px;font-size:11px}.r{gap:2px;margin-bottom:2px}#kb{padding:2px}}
+#reconn{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);color:#fff;font-weight:600}
+body.lost #reconn{display:flex}
 </style>
 </head>
 <body class="hide">
@@ -43,7 +48,7 @@ body.view.kb #kb{display:block}
   <button class="view-only on" id="kbb">⌨</button>
 </div>
 <div id="home"><div id="msg">노트북 찾는 중...</div></div>
-<div id="wrap"><img id="scr" alt=""></div>
+<div id="wrap"><img id="scr" alt=""><div id="reconn">다시 연결 중...</div></div>
 <div id="kb"></div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js"></script>
 <script>
@@ -81,10 +86,11 @@ async function main() {
   const base = 'reo-rc/' + [...hash].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 24);
   const dec = async p => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: p.slice(0, 12) }, key, p.slice(12)));
 
-  let pc = false, view = -1, lastUrl = null;
-  const cli = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { clientId: 'reo-ph-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 2000 });
+  let pc = false, view = -1, lastUrl = null, lastFrame = 0;
+  const cli = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { clientId: 'reo-ph-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 1500, keepalive: 15, clean: true });
   cli.on('connect', () => { st('노트북 확인 중...', '#d29922'); cli.subscribe([base + '/status', base + '/frame', base + '/info']); });
   cli.on('close', () => st('인터넷 연결 끊김', '#888'));
+  cli.on('reconnect', () => { lastFrame = Date.now(); });
   cli.on('message', async (t, p) => {
     if (t.endsWith('/status')) {
       pc = new TextDecoder().decode(p) === 'online';
@@ -100,6 +106,7 @@ async function main() {
       $('home').innerHTML = mons.map((x, i) => `<button class="mon" data-m="${i}"><img src="data:image/jpeg;base64,${x.Img}"><b>모니터 ${i + 1}</b><span style="color:#9aa4af">${x.W} × ${x.H}</span></button>`).join('') || '<div id="msg">모니터를 못 찾았어요</div>';
       $('home').querySelectorAll('.mon').forEach(b => b.onclick = () => show(+b.dataset.m));
     } else if (d[0] === view) {
+      lastFrame = Date.now(); document.body.classList.remove('lost');
       const url = URL.createObjectURL(new Blob([d.slice(1)], { type: 'image/jpeg' }));
       $('scr').src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
     }
@@ -117,7 +124,8 @@ async function main() {
   }
   const ping = () => { if (!document.hidden) send({ t: 'ping', m: view }); };
   setInterval(ping, 1000);
-  function show(i) { view = i; document.body.classList.toggle('view', i >= 0); if (i < 0) $('scr').removeAttribute('src'); ping(); }
+  setInterval(() => { if (view >= 0 && pc) document.body.classList.toggle('lost', Date.now() - lastFrame > 2000); }, 500);
+  function show(i) { view = i; lastFrame = Date.now(); document.body.classList.remove('lost'); document.body.classList.toggle('view', i >= 0); if (i < 0) $('scr').removeAttribute('src'); ping(); }
   $('back').onclick = () => show(-1);
   $('kbb').onclick = () => { document.body.classList.toggle('kb'); $('kbb').classList.toggle('on'); };
   document.body.classList.add('kb');
@@ -130,7 +138,11 @@ async function main() {
     b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); if (!held.has(c)) { held.add(c); b.classList.add('down'); send({ t: 'kd', c }); } });
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, () => up(c)));
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) [...held].forEach(up); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { [...held].forEach(up); return; }
+    lastFrame = Date.now();
+    if (!cli.connected) cli.reconnect(); // 돌아왔는데 소켓이 죽어 있으면 즉시 다시 연결
+  });
 
   // 화면 터치: 직접(누른 곳 클릭·드래그) / 터치패드(드래그로 마우스 이동, 톡=클릭)
   let pad = false, right = false;
