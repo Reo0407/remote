@@ -84,31 +84,57 @@ async function main() {
   const base = 'reo-rc/' + [...hash].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 24);
   const dec = async p => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: p.slice(0, 12) }, key, p.slice(12)));
 
-  let pc = false, view = -1, lastUrl = null, lastFrame = 0;
+  // 기기(노트북/PC)마다 reo-rc/<키해시>/d/<기기이름>/... 토픽을 따로 씀 — 같은 키로 여러 대를 동시에 켜놔도
+  // 와일드카드(+)로 찾아서 전부 목록에 보여주고, 명령은 고른 기기한테만 보냄 (서로 안 섞임)
+  const devOf = t => { const m = t.match(/\/d\/([^/]+)\//); return m && m[1]; };
+  const devices = {}; // dev이름 -> { online, mons }
+  let view = -1, curDev = null, lastUrl = null, lastFrame = 0;
+
+  function updateBar() {
+    if (view >= 0) {
+      const on = devices[curDev] && devices[curDev].online;
+      st(on ? '노트북 온라인' : '노트북 오프라인', on ? '#2da44e' : '#cf222e');
+      document.body.classList.toggle('lost', !on);
+      $('reconn').textContent = on ? '다시 연결 중...' : '노트북 연결 끊김 · 다시 연결 중...';
+    } else {
+      const n = Object.values(devices).filter(d => d.online).length;
+      st(n ? `온라인 ${n}대` : '노트북 찾는 중...', n ? '#2da44e' : '#888');
+      document.body.classList.remove('lost');
+    }
+  }
+  function renderHome() {
+    if (view >= 0) return;
+    const online = Object.entries(devices).filter(([, d]) => d.online);
+    if (!online.length) { $('home').innerHTML = '<div id="msg">노트북이 꺼져 있거나 프로그램이 꺼져 있어요</div>'; return; }
+    const cards = [];
+    for (const [dev, d] of online) (d.mons || []).forEach((x, i) => cards.push(
+      `<button class="mon" data-dev="${dev}" data-m="${i}"><img src="data:image/jpeg;base64,${x.Img}"><b>${dev} · 모니터 ${i + 1}</b><span style="color:#9aa4af">${x.W} × ${x.H}</span></button>`));
+    $('home').innerHTML = cards.length ? cards.join('') : '<div id="msg">모니터 불러오는 중...</div>';
+    $('home').querySelectorAll('.mon').forEach(b => b.onclick = () => show(b.dataset.dev, +b.dataset.m));
+  }
+
   const cli = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { clientId: 'reo-ph-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 1500, keepalive: 15, clean: true });
-  cli.on('connect', () => { st('노트북 확인 중...', '#d29922'); cli.subscribe([base + '/status', base + '/frame', base + '/info']); });
+  cli.on('connect', () => { updateBar(); cli.subscribe([base + '/d/+/status', base + '/d/+/frame', base + '/d/+/info']); });
   cli.on('close', () => st('인터넷 연결 끊김', '#888'));
   cli.on('reconnect', () => { lastFrame = Date.now(); });
   cli.on('message', async (t, p) => {
+    const dev = devOf(t);
+    if (!dev) return;
     if (t.endsWith('/status')) {
-      pc = new TextDecoder().decode(p) === 'online';
-      st(pc ? '노트북 온라인' : '노트북 오프라인', pc ? '#2da44e' : '#cf222e');
-      if (!pc) {
-        if (view >= 0) { document.body.classList.add('lost'); $('reconn').textContent = '노트북 연결 끊김 · 다시 연결 중...'; }
-        else $('home').innerHTML = '<div id="msg">노트북이 꺼져 있거나 프로그램이 꺼져 있어요</div>';
-      } else {
-        document.body.classList.remove('lost'); $('reconn').textContent = '다시 연결 중...';
-        if (view < 0 && !$('home').querySelector('.mon')) $('home').innerHTML = '<div id="msg">모니터 불러오는 중...</div>';
-      }
+      const online = new TextDecoder().decode(p) === 'online';
+      devices[dev] = devices[dev] || { online: false, mons: [] };
+      devices[dev].online = online;
+      if (!online) devices[dev].mons = [];
+      if (view < 0) renderHome();
+      updateBar();
       return;
     }
     let d; try { d = await dec(p); } catch (e) { return; }
     if (t.endsWith('/info')) {
-      if (view >= 0) return;
-      const mons = JSON.parse(new TextDecoder().decode(d)).mons || [];
-      $('home').innerHTML = mons.map((x, i) => `<button class="mon" data-m="${i}"><img src="data:image/jpeg;base64,${x.Img}"><b>모니터 ${i + 1}</b><span style="color:#9aa4af">${x.W} × ${x.H}</span></button>`).join('') || '<div id="msg">모니터를 못 찾았어요</div>';
-      $('home').querySelectorAll('.mon').forEach(b => b.onclick = () => show(+b.dataset.m));
-    } else if (d[0] === view) {
+      devices[dev] = devices[dev] || { online: true, mons: [] };
+      devices[dev].mons = JSON.parse(new TextDecoder().decode(d)).mons || [];
+      if (view < 0) renderHome();
+    } else if (t.endsWith('/frame') && dev === curDev && d[0] === view) {
       lastFrame = Date.now(); document.body.classList.remove('lost');
       const url = URL.createObjectURL(new Blob([d.slice(1)], { type: 'image/jpeg' }));
       $('scr').src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
@@ -116,20 +142,25 @@ async function main() {
   });
 
   let q = Promise.resolve(); // 순서 보장 (키 누름/뗌이 뒤바뀌지 않게)
-  const send = o => (q = q.then(() => sendNow(o)).catch(() => {}));
-  async function sendNow(o) {
-    if (!cli.connected || !pc) return;
+  const send = (o, dev = curDev) => (q = q.then(() => sendNow(o, dev)).catch(() => {}));
+  async function sendNow(o, dev) {
+    if (!cli.connected || !dev || !(devices[dev] && devices[dev].online)) return;
     o.ts = Date.now();
     const n = crypto.getRandomValues(new Uint8Array(12));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: n }, key, new TextEncoder().encode(JSON.stringify(o))));
     const out = new Uint8Array(12 + ct.length); out.set(n); out.set(ct, 12);
-    cli.publish(base + '/cmd', out, { qos: 0 });
+    cli.publish(base + '/d/' + dev + '/cmd', out, { qos: 0 });
   }
-  const ping = () => { if (!document.hidden) send({ t: 'ping', m: view }); };
+  const sid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2)); // 탭/기기마다 고유 — 서로 다른 모니터를 봐도 안 꼬이게
+  // 보고 있는 기기뿐 아니라 '꺼져있지 않은' 모든 기기한테 핑을 보내야, 목록 화면에서도 그 기기들이 계속 썸네일(/info)을 보내줌
+  const ping = () => {
+    if (document.hidden) return;
+    for (const dev in devices) if (devices[dev].online) send({ t: 'ping', m: dev === curDev ? view : -1, s: sid }, dev);
+  };
   setInterval(ping, 1000);
-  setInterval(() => { if (view >= 0 && pc) document.body.classList.toggle('lost', Date.now() - lastFrame > 2000); }, 500);
-  function show(i) { view = i; lastFrame = Date.now(); document.body.classList.remove('lost'); document.body.classList.toggle('view', i >= 0); if (i < 0) $('scr').removeAttribute('src'); ping(); }
-  $('back').onclick = () => show(-1);
+  setInterval(() => { if (view >= 0 && devices[curDev] && devices[curDev].online) document.body.classList.toggle('lost', Date.now() - lastFrame > 2000); }, 500);
+  function show(dev, i) { curDev = i < 0 ? null : dev; view = i; lastFrame = Date.now(); document.body.classList.remove('lost'); document.body.classList.toggle('view', i >= 0); if (i < 0) $('scr').removeAttribute('src'); updateBar(); ping(); }
+  $('back').onclick = () => show(null, -1);
   $('kbb').onclick = () => { document.body.classList.toggle('kb'); $('kbb').classList.toggle('on'); };
   document.body.classList.add('kb');
 
