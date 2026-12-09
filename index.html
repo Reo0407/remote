@@ -12,7 +12,7 @@ body.hide{background:#fff}
 html,body{margin:0;height:100%;background:#0d0f11;color:#e8eaed;font:15px/1.4 system-ui,sans-serif;overscroll-behavior:none}
 body{display:flex;flex-direction:column}
 #bar{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#1a1d21;flex:none}
-#dot{width:12px;height:12px;border-radius:50%;background:#888;flex:none}
+#dot{width:12px;height:12px;border-radius:50%;background:#888;flex:none;transition:background .3s}
 #st{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button{font:inherit;color:#e8eaed;background:#2a2f36;border:1px solid #3a414a;border-radius:9px;min-height:40px;padding:0 10px;touch-action:none}
 button.on{background:#1f6feb;border-color:#1f6feb}
@@ -24,7 +24,7 @@ body.view #home{display:none}
 .mon img{display:block;width:100%;border-radius:8px;background:#000}
 .mon b{display:block;margin-top:6px}
 #msg{padding:30px 16px;text-align:center;color:#9aa4af}
-#wrap{display:none;flex:1;min-height:0;align-items:center;justify-content:center;background:#000;overflow:hidden}
+#wrap{display:none;flex:1;min-height:0;align-items:center;justify-content:center;background:#000;overflow:hidden;position:relative}
 body.view #wrap{display:flex}
 #scr{max-width:100%;max-height:100%;touch-action:none;display:block}
 #kb{display:none;flex:none;padding:4px;background:#15181b}
@@ -33,10 +33,10 @@ body.view.kb #kb{display:block}
 .r:last-child{margin-bottom:0}
 .r button{flex:1 1 0;min-width:0;min-height:38px;padding:0;font-size:12px;border-radius:6px}
 .r button.down{background:#1f6feb}
-/* 화면 높이가 낮을 때(폰 가로) 키보드를 납작하게 */
 @media(max-height:480px){.r button{min-height:26px;font-size:11px}.r{gap:2px;margin-bottom:2px}#kb{padding:2px}}
-#reconn{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);color:#fff;font-weight:600}
-body.lost #reconn{display:flex}
+/* 재연결 안내: 상단 배지, 터치 완전 통과 */
+#reconn{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:none;padding:6px 12px;border-radius:16px;background:rgba(0,0,0,.55);color:rgba(255,255,255,.7);font-weight:500;font-size:12px;white-space:nowrap;pointer-events:none;z-index:5;opacity:0;transition:opacity .4s}
+#reconn.show{opacity:1}
 </style>
 </head>
 <body class="hide">
@@ -48,7 +48,7 @@ body.lost #reconn{display:flex}
   <button class="view-only on" id="kbb">⌨</button>
 </div>
 <div id="home"><div id="msg">노트북 찾는 중...</div></div>
-<div id="wrap"><img id="scr" alt=""><div id="reconn">다시 연결 중...</div></div>
+<div id="wrap"><img id="scr" alt="" decoding="async"><div id="reconn">프레임 대기 중...</div></div>
 <div id="kb"></div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js"></script>
 <script>
@@ -56,8 +56,9 @@ body.lost #reconn{display:flex}
 const $ = id => document.getElementById(id);
 const st = (t, c) => { $('st').textContent = t; $('dot').style.background = c; };
 const b64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+const ENC = new TextEncoder(), DEC = new TextDecoder();
 
-// ---------- 노트북 키보드와 같은 배열 ----------
+// ---------- 키보드 배열 ----------
 const F = [...Array(12)].map((_, i) => ['F' + (i + 1), 'F' + (i + 1)]);
 const L = s => [...s].map(c => ['Key' + c, c]);
 const ROWS = [
@@ -73,7 +74,7 @@ $('kb').innerHTML = ROWS.map(r => '<div class="r">' + r.map(([c, t, w = 1]) => `
 let raw = null;
 const m = location.hash.match(/k=([\w-]+)/);
 try { if (m) localStorage.setItem('reoKey', m[1]); raw = m ? m[1] : localStorage.getItem('reoKey'); } catch (e) { raw = m && m[1]; }
-if (m) history.replaceState(null, '', location.pathname); // 주소창에서 키 지우기
+if (m) history.replaceState(null, '', location.pathname);
 
 async function main() {
   if (!raw) return;
@@ -84,22 +85,35 @@ async function main() {
   const base = 'reo-rc/' + [...hash].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 24);
   const dec = async p => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: p.slice(0, 12) }, key, p.slice(12)));
 
-  // 기기(노트북/PC)마다 reo-rc/<키해시>/d/<기기이름>/... 토픽을 따로 씀 — 같은 키로 여러 대를 동시에 켜놔도
-  // 와일드카드(+)로 찾아서 전부 목록에 보여주고, 명령은 고른 기기한테만 보냄 (서로 안 섞임)
   const devOf = t => { const m = t.match(/\/d\/([^/]+)\//); return m && m[1]; };
-  const devices = {}; // dev이름 -> { online, mons }
+  const devices = {};
   let view = -1, curDev = null, lastUrl = null, lastFrame = 0;
+
+  // --- 재연결 안내: body.lost 대신 배지만 fade in/out ---
+  const reconn = $('reconn');
+  let reconnTimer = null;
+  function showReconn(msg) {
+    reconn.textContent = msg;
+    reconn.style.display = 'block';
+    // rAF로 한 프레임 뒤에 opacity 올려야 transition 작동
+    requestAnimationFrame(() => requestAnimationFrame(() => reconn.classList.add('show')));
+    clearTimeout(reconnTimer);
+  }
+  function hideReconn() {
+    reconn.classList.remove('show');
+    clearTimeout(reconnTimer);
+    reconnTimer = setTimeout(() => { reconn.style.display = 'none'; }, 500);
+  }
 
   function updateBar() {
     if (view >= 0) {
       const on = devices[curDev] && devices[curDev].online;
       st(on ? '노트북 온라인' : '노트북 오프라인', on ? '#2da44e' : '#cf222e');
-      document.body.classList.toggle('lost', !on);
-      $('reconn').textContent = on ? '다시 연결 중...' : '노트북 연결 끊김 · 다시 연결 중...';
+      if (!on) showReconn('노트북 연결 끊김');
     } else {
       const n = Object.values(devices).filter(d => d.online).length;
       st(n ? `온라인 ${n}대` : '노트북 찾는 중...', n ? '#2da44e' : '#888');
-      document.body.classList.remove('lost');
+      hideReconn();
     }
   }
   function renderHome() {
@@ -108,7 +122,7 @@ async function main() {
     if (!online.length) { $('home').innerHTML = '<div id="msg">노트북이 꺼져 있거나 프로그램이 꺼져 있어요</div>'; return; }
     const cards = [];
     for (const [dev, d] of online) (d.mons || []).forEach((x, i) => cards.push(
-      `<button class="mon" data-dev="${dev}" data-m="${i}"><img src="data:image/jpeg;base64,${x.Img}"><b>${dev} · 모니터 ${i + 1}</b><span style="color:#9aa4af">${x.W} × ${x.H}</span></button>`));
+      `<button class="mon" data-dev="${dev}" data-m="${x.i}"><img src="data:image/jpeg;base64,${x.thumb}"><b>${dev} · 모니터 ${x.i + 1}</b><span style="color:#9aa4af">${x.w} × ${x.h}</span></button>`));
     $('home').innerHTML = cards.length ? cards.join('') : '<div id="msg">모니터 불러오는 중...</div>';
     $('home').querySelectorAll('.mon').forEach(b => b.onclick = () => show(b.dataset.dev, +b.dataset.m));
   }
@@ -121,7 +135,7 @@ async function main() {
     const dev = devOf(t);
     if (!dev) return;
     if (t.endsWith('/status')) {
-      const online = new TextDecoder().decode(p) === 'online';
+      const online = DEC.decode(p) === 'online';
       devices[dev] = devices[dev] || { online: false, mons: [] };
       devices[dev].online = online;
       if (!online) devices[dev].mons = [];
@@ -132,39 +146,55 @@ async function main() {
     let d; try { d = await dec(p); } catch (e) { return; }
     if (t.endsWith('/info')) {
       devices[dev] = devices[dev] || { online: true, mons: [] };
-      devices[dev].mons = JSON.parse(new TextDecoder().decode(d)).mons || [];
+      devices[dev].mons = JSON.parse(DEC.decode(d));
       if (view < 0) renderHome();
     } else if (t.endsWith('/frame') && dev === curDev && d[0] === view) {
-      lastFrame = Date.now(); document.body.classList.remove('lost');
-      const url = URL.createObjectURL(new Blob([d.slice(1)], { type: 'image/jpeg' }));
+      lastFrame = Date.now();
+      hideReconn();
+      const url = URL.createObjectURL(new Blob([d.subarray(1)], { type: 'image/jpeg' }));
       $('scr').src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
     }
   });
 
-  let q = Promise.resolve(); // 순서 보장 (키 누름/뗌이 뒤바뀌지 않게)
+  let q = Promise.resolve();
   const send = (o, dev = curDev) => (q = q.then(() => sendNow(o, dev)).catch(() => {}));
   async function sendNow(o, dev) {
     if (!cli.connected || !dev || !(devices[dev] && devices[dev].online)) return;
     o.ts = Date.now();
     const n = crypto.getRandomValues(new Uint8Array(12));
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: n }, key, new TextEncoder().encode(JSON.stringify(o))));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: n }, key, ENC.encode(JSON.stringify(o))));
     const out = new Uint8Array(12 + ct.length); out.set(n); out.set(ct, 12);
     cli.publish(base + '/d/' + dev + '/cmd', out, { qos: 0 });
   }
-  const sid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2)); // 탭/기기마다 고유 — 서로 다른 모니터를 봐도 안 꼬이게
-  // 보고 있는 기기뿐 아니라 '꺼져있지 않은' 모든 기기한테 핑을 보내야, 목록 화면에서도 그 기기들이 계속 썸네일(/info)을 보내줌
+  const sid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2));
   const ping = () => {
     if (document.hidden) return;
-    for (const dev in devices) if (devices[dev].online) send({ t: 'ping', m: dev === curDev ? view : -1, s: sid }, dev);
+    if (view >= 0) { if (curDev && devices[curDev] && devices[curDev].online) send({ t: 'ping', m: view, s: sid }, curDev); return; }
+    for (const dev in devices) if (devices[dev].online) send({ t: 'ping', m: -1, s: sid }, dev);
   };
   setInterval(ping, 1000);
-  setInterval(() => { if (view >= 0 && devices[curDev] && devices[curDev].online) document.body.classList.toggle('lost', Date.now() - lastFrame > 2000); }, 500);
-  function show(dev, i) { curDev = i < 0 ? null : dev; view = i; lastFrame = Date.now(); document.body.classList.remove('lost'); document.body.classList.toggle('view', i >= 0); if (i < 0) $('scr').removeAttribute('src'); updateBar(); ping(); }
+
+  // 프레임 타임아웃: body.lost 토글 대신 배지만 보여줌 — 터치 안 씹힘
+  setInterval(() => {
+    if (view >= 0 && devices[curDev] && devices[curDev].online && Date.now() - lastFrame > 3000) {
+      showReconn('프레임 대기 중...');
+    }
+  }, 1000);
+
+  function show(dev, i) {
+    curDev = i < 0 ? null : dev;
+    view = i;
+    lastFrame = Date.now();
+    hideReconn();
+    document.body.classList.toggle('view', i >= 0);
+    if (i < 0) $('scr').removeAttribute('src');
+    updateBar(); ping();
+  }
   $('back').onclick = () => show(null, -1);
   $('kbb').onclick = () => { document.body.classList.toggle('kb'); $('kbb').classList.toggle('on'); };
   document.body.classList.add('kb');
 
-  // 키: 누르고 있는 동안 계속 눌림 (Shift 누른 채로 다른 키도 가능)
+  // 키보드 입력
   const held = new Set();
   const up = c => { if (held.delete(c)) { send({ t: 'ku', c }); $('kb').querySelector(`[data-c="${c}"]`).classList.remove('down'); } };
   $('kb').querySelectorAll('[data-c]').forEach(b => {
@@ -175,18 +205,21 @@ async function main() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { [...held].forEach(up); return; }
     lastFrame = Date.now();
-    if (!cli.connected) cli.reconnect(); // 돌아왔는데 소켓이 죽어 있으면 즉시 다시 연결
+    if (!cli.connected) cli.reconnect();
   });
 
-  // 화면 터치: 직접(누른 곳 클릭·드래그) / 터치패드(드래그로 마우스 이동, 톡=클릭)
+  // 화면 터치
   let pad = false, right = false;
   $('mode').onclick = () => { pad = !pad; $('mode').textContent = pad ? '터치패드' : '직접'; $('mode').classList.toggle('on', pad); };
   $('rc').onclick = () => { right = !right; $('rc').classList.toggle('on', right); };
   const scr = $('scr');
-  const pos = e => { const r = scr.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
+  let rect = null;
+  const clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  const pos = e => ({ x: clamp((e.clientX - rect.left) / rect.width), y: clamp((e.clientY - rect.top) / rect.height) });
   let pid = null, start = null, last = null, acc = [0, 0], lastMove = 0;
   scr.addEventListener('pointerdown', e => {
     if (pid !== null) return; e.preventDefault(); pid = e.pointerId; scr.setPointerCapture(pid);
+    rect = scr.getBoundingClientRect();
     start = last = [e.clientX, e.clientY, Date.now()];
     if (!pad) send({ t: 'md', b: right ? 'right' : 'left', m: view, ...pos(e) });
   });
