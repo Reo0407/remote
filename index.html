@@ -72,7 +72,7 @@ body.view.kb #kb{display:block}
   <button class="view-only" id="clip">📋</button>
   <button class="view-only" id="qual">Q40</button>
   <button class="view-only" id="toolBtn">🔧</button>
-  <button class="view-only on" id="kbb">⌨</button>
+  <button class="view-only" id="kbb">⌨</button>
 </div>
 <div id="home"><div id="msg">노트북 찾는 중...</div></div>
 <div id="wrap"><img id="scr" alt="" decoding="async"><div id="reconn">프레임 대기 중...</div><span id="zoomBadge"></span></div>
@@ -224,6 +224,8 @@ async function main() {
     if (zoom > 1) { zb.textContent = zoom.toFixed(1) + 'x'; zb.style.display = 'block'; }
     else zb.style.display = 'none';
   }
+  // 줌 뱃지 더블탭 → 1x로 리셋
+  $('zoomBadge').addEventListener('dblclick', e => { e.preventDefault(); zoom = 1; zpX = 0; zpY = 0; applyZ(); baseR = null; });
 
   function show(dev, i) {
     curDev = i < 0 ? null : dev;
@@ -237,7 +239,7 @@ async function main() {
   }
   $('back').onclick = () => show(null, -1);
   $('kbb').onclick = () => { document.body.classList.toggle('kb'); $('kbb').classList.toggle('on'); };
-  document.body.classList.add('kb');
+  // 키보드는 기본 숨김 (필요할 때 토글)
 
   // 키보드 입력
   const held = new Set();
@@ -261,24 +263,34 @@ async function main() {
   // 클립보드: 폰→노트북 붙여넣기
   $('clip').onclick = () => { $('clipModal').classList.add('show'); $('clipText').value = ''; $('clipText').focus(); };
   $('clipClose').onclick = () => $('clipModal').classList.remove('show');
-  $('clipSend').onclick = () => { const t = $('clipText').value; if (t) send({ t: 'clipboard', text: t }); $('clipModal').classList.remove('show'); };
+  $('clipModal').onclick = e => { if (e.target === $('clipModal')) $('clipModal').classList.remove('show'); };
+  $('clipSend').onclick = () => { const t = $('clipText').value; if (t) { send({ t: 'clipboard', text: t }); toast('📋 붙여넣기 전송'); } $('clipModal').classList.remove('show'); };
 
   // 품질 토글: 20 → 40 → 60 순환
   let curQ = 40;
-  $('qual').onclick = () => { curQ = curQ >= 60 ? 20 : curQ + 20; $('qual').textContent = 'Q' + curQ; send({ t: 'quality', v: curQ }); };
+  $('qual').onclick = () => { curQ = curQ >= 80 ? 20 : curQ + 20; $('qual').textContent = 'Q' + curQ; send({ t: 'quality', v: curQ }); };
 
-  // 도구 패널 토글
-  $('toolBtn').onclick = () => $('toolPanel').classList.toggle('show');
+  // 도구 패널 토글 + 외부 탭 닫기
+  $('toolBtn').onclick = e => { e.stopPropagation(); $('toolPanel').classList.toggle('show'); };
+  document.addEventListener('click', e => { if (!$('toolPanel').contains(e.target) && e.target !== $('toolBtn')) $('toolPanel').classList.remove('show'); });
+  // 토스트 피드백
+  function toast(msg) {
+    let t = document.createElement('div');
+    Object.assign(t.style, { position:'fixed', bottom:'80px', left:'50%', transform:'translateX(-50%)',
+      background:'rgba(0,0,0,.8)', color:'#fff', padding:'6px 16px', borderRadius:'20px', fontSize:'13px', zIndex:'999', pointerEvents:'none' });
+    t.textContent = msg; document.body.appendChild(t);
+    setTimeout(() => { t.style.transition='opacity .3s'; t.style.opacity='0'; setTimeout(() => t.remove(), 300); }, 1200);
+  }
   // 볼륨
-  $('volUp').onclick = () => send({ t: 'vol', v: 1 });
-  $('volDown').onclick = () => send({ t: 'vol', v: -1 });
-  $('volMute').onclick = () => send({ t: 'vol', v: 0 });
+  $('volUp').onclick = () => { send({ t: 'vol', v: 1 }); toast('🔊 볼륨 UP'); };
+  $('volDown').onclick = () => { send({ t: 'vol', v: -1 }); toast('🔉 볼륨 DOWN'); };
+  $('volMute').onclick = () => { send({ t: 'vol', v: 0 }); toast('🔇 음소거 토글'); };
   // 미디어
-  $('mPrev').onclick = () => send({ t: 'media', c: 'prev' });
-  $('mPlay').onclick = () => send({ t: 'media', c: 'play' });
-  $('mNext').onclick = () => send({ t: 'media', c: 'next' });
+  $('mPrev').onclick = () => { send({ t: 'media', c: 'prev' }); toast('⏮ 이전'); };
+  $('mPlay').onclick = () => { send({ t: 'media', c: 'play' }); toast('⏯ 재생/일시정지'); };
+  $('mNext').onclick = () => { send({ t: 'media', c: 'next' }); toast('⏭ 다음'); };
   // 잠금
-  $('lockBtn').onclick = () => send({ t: 'lock' });
+  $('lockBtn').onclick = () => { send({ t: 'lock' }); toast('🔒 화면 잠금'); };
   // URL 북마크
   const getUrls = () => { try { return JSON.parse(localStorage.getItem('reoUrls') || '[]'); } catch { return []; } };
   const saveUrls = u => localStorage.setItem('reoUrls', JSON.stringify(u));
@@ -293,6 +305,7 @@ async function main() {
   renderUrls();
   $('urlBtn').onclick = () => { $('urlModal').classList.add('show'); $('urlName').value = ''; $('urlAddr').value = ''; $('urlName').focus(); };
   $('urlClose').onclick = () => $('urlModal').classList.remove('show');
+  $('urlModal').onclick = e => { if (e.target === $('urlModal')) $('urlModal').classList.remove('show'); };
   $('urlAdd').onclick = () => {
     let url = $('urlAddr').value.trim(); if (!url) return;
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
@@ -310,16 +323,20 @@ async function main() {
     }
     return { x: clamp((e.clientX - rect.left) / rect.width), y: clamp((e.clientY - rect.top) / rect.height) };
   };
-  let pid = null, start = null, last = null, acc = [0, 0], lastMove = 0;
+  let pid = null, start = null, last = null, acc = [0, 0], lastMove = 0, twoFingers = false;
   scr.addEventListener('pointerdown', e => {
-    if (pid !== null) return; e.preventDefault(); pid = e.pointerId; scr.setPointerCapture(pid);
+    if (pid !== null || twoFingers) return; e.preventDefault(); pid = e.pointerId; scr.setPointerCapture(pid);
     rect = scr.getBoundingClientRect();
-    if (zoom <= 1) baseR = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    if (zoom <= 1) {
+      const old = scr.style.transform; scr.style.transform = '';
+      const r = scr.getBoundingClientRect(); scr.style.transform = old;
+      baseR = { left: r.left, top: r.top, width: r.width, height: r.height };
+    }
     start = last = [e.clientX, e.clientY, Date.now()];
     if (!pad) send({ t: 'md', b: right ? 'right' : 'left', m: view, ...pos(e) });
   });
   scr.addEventListener('pointermove', e => {
-    if (e.pointerId !== pid) return;
+    if (e.pointerId !== pid || twoFingers) return;
     if (pad) { acc[0] += (e.clientX - last[0]) * 2.5; acc[1] += (e.clientY - last[1]) * 2.5; last = [e.clientX, e.clientY]; }
     else if (Date.now() - lastMove > 40) { lastMove = Date.now(); send({ t: 'mm', m: view, ...pos(e) }); }
   });
@@ -328,7 +345,7 @@ async function main() {
   const end = e => {
     if (e.pointerId !== pid) return; pid = null;
     const b = right ? 'right' : 'left';
-    if (!pad) { send({ t: 'mm', m: view, ...pos(e) }); send({ t: 'mu', b }); }
+    if (!pad) { if (Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 3) send({ t: 'mm', m: view, ...pos(e) }); send({ t: 'mu', b }); }
     else if (Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 10 && Date.now() - start[2] < 350) {
       const now = Date.now();
       if (now - lastTapEnd < 350) { send({ t: 'dblclick' }); lastTapEnd = 0; }
@@ -343,13 +360,21 @@ async function main() {
   let lastTouchY = null;
   scr.addEventListener('touchstart', e => {
     if (e.touches.length === 2) {
+      twoFingers = true;
+      // 진행 중인 포인터 조작 취소
+      if (pid !== null) { try { scr.releasePointerCapture(pid); } catch(_){} pid = null; }
       const dx = e.touches[0].clientX - e.touches[1].clientX, dy = e.touches[0].clientY - e.touches[1].clientY;
-      pinchD0 = Math.hypot(dx, dy); if (pinchD0 < 10) pinchD0 = 10;
+      pinchD0 = Math.hypot(dx, dy); if (pinchD0 < 30) pinchD0 = 30; // 너무 가까운 두 손가락 무시
       pinchMx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
       pinchMy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
       pinchZ0 = zoom;
-      if (!baseR) baseR = scr.getBoundingClientRect();
-      // 핀치 중심이 이미지의 어느 비율 위치인지 계산
+      // baseR은 transform 없는 원래 크기로 — zoom 중이면 기존 baseR 유지
+      if (!baseR || zoom <= 1) {
+        // transform 잠깐 제거해서 순수 크기 취득
+        const old = scr.style.transform; scr.style.transform = '';
+        baseR = scr.getBoundingClientRect();
+        scr.style.transform = old;
+      }
       if (zoom > 1) {
         pinchFx = (pinchMx - baseR.left - baseR.width/2 - zpX) / (baseR.width * zoom) + 0.5;
         pinchFy = (pinchMy - baseR.top - baseR.height/2 - zpY) / (baseR.height * zoom) + 0.5;
@@ -367,7 +392,7 @@ async function main() {
     const dist = Math.hypot(dx, dy);
     const ratio = dist / pinchD0;
     // 핀치 비율이 충분히 변했으면 줌 모드
-    if (!pinching && Math.abs(ratio - 1) > 0.08) pinching = true;
+    if (!pinching && Math.abs(ratio - 1) > 0.15) pinching = true;
     if (pinching) {
       zoom = Math.min(5, Math.max(1, pinchZ0 * ratio));
       // 핀치 중심 고정 팬 계산
@@ -382,7 +407,10 @@ async function main() {
       if (lastTouchY !== null) { const d = y - lastTouchY; if (Math.abs(d) > 8) { send({ t: 'scroll', v: d > 0 ? -1 : 1 }); lastTouchY = y; } }
     }
   }, { passive: true });
-  scr.addEventListener('touchend', e => { lastTouchY = null; pinching = false; if (e.touches.length < 2 && zoom <= 1) { zpX = 0; zpY = 0; applyZ(); } }, { passive: true });
+  scr.addEventListener('touchend', e => {
+    lastTouchY = null; pinching = false;
+    if (e.touches.length === 0) { twoFingers = false; if (zoom <= 1) { zoom = 1; zpX = 0; zpY = 0; applyZ(); baseR = null; } }
+  }, { passive: true });
   window.addEventListener('resize', () => { if (zoom <= 1) baseR = null; });
 }
 main().catch(e => { st('오류', '#cf222e'); $('msg').textContent = String(e); });
