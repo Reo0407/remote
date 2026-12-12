@@ -187,7 +187,10 @@ async function main() {
       lastFrame = Date.now();
       hideReconn();
       const url = URL.createObjectURL(new Blob([d.subarray(1)], { type: 'image/jpeg' }));
-      $('scr').src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
+      const tmp = new Image();
+      tmp.onload = () => { $('scr').src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url; };
+      tmp.onerror = () => URL.revokeObjectURL(url);
+      tmp.src = url;
     }
   });
 
