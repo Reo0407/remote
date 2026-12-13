@@ -110,7 +110,7 @@ async function main() {
     if (!online.length) { $('home').innerHTML = '<div id="msg">노트북이 꺼져 있거나 프로그램이 꺼져 있어요</div>'; return; }
     const cards = [];
     for (const [dev, d] of online) (d.mons || []).forEach((x, i) => cards.push(
-      `<button class="mon" data-dev="${dev}" data-m="${i}"><img src="data:image/jpeg;base64,${x.Img}"><b>${dev} · 모니터 ${i + 1}</b><span style="color:#9aa4af">${x.W} × ${x.H}</span></button>`));
+      `<button class="mon" data-dev="${dev}" data-m="${i}"><img src="data:image/jpeg;base64,${x.thumb}"><b>${dev} · 모니터 ${i + 1}</b><span style="color:#9aa4af">${x.w} × ${x.h}</span></button>`));
     $('home').innerHTML = cards.length ? cards.join('') : '<div id="msg">모니터 불러오는 중...</div>';
     $('home').querySelectorAll('.mon').forEach(b => b.onclick = () => show(b.dataset.dev, +b.dataset.m));
   }
@@ -134,7 +134,7 @@ async function main() {
     let d; try { d = await dec(p); } catch (e) { return; }
     if (t.endsWith('/info')) {
       devices[dev] = devices[dev] || { online: true, mons: [] };
-      devices[dev].mons = JSON.parse(DEC.decode(d)).mons || [];
+      devices[dev].mons = JSON.parse(DEC.decode(d));
       if (view < 0) renderHome();
     } else if (t.endsWith('/frame') && dev === curDev && d[0] === view) {
       lastFrame = Date.now(); document.body.classList.remove('lost');
