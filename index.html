@@ -39,6 +39,17 @@ body.view.kb #kb{display:block}
 /* 재연결 안내: 화면을 덮지 않는 작은 배지 + 터치 통과(pointer-events:none)라 클릭이 안 씹힘 */
 #reconn{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:none;padding:8px 14px;border-radius:20px;background:rgba(0,0,0,.72);color:#fff;font-weight:600;font-size:13px;white-space:nowrap;pointer-events:none;z-index:5}
 body.lost #reconn{display:block}
+/* 도구 패널 */
+#tools{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:10;align-items:center;justify-content:center}
+#tools.open{display:flex}
+#tpanel{background:#1a1d21;border-radius:16px;padding:16px;width:92%;max-width:380px;max-height:80vh;overflow:auto}
+#tpanel h3{margin:0 0 10px;font-size:15px;color:#9aa4af}
+.trow{display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap}
+.trow button{flex:1 1 0;min-width:50px}
+#tpanel input[type=text]{width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid #3a414a;background:#2a2f36;color:#e8eaed;font:inherit;margin-bottom:6px}
+#tpanel textarea{width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid #3a414a;background:#2a2f36;color:#e8eaed;font:inherit;resize:vertical;height:60px;margin-bottom:6px}
+#qslider{width:100%;margin:4px 0 8px}
+.tsep{border:0;border-top:1px solid #2b3036;margin:10px 0}
 </style>
 </head>
 <body class="hide">
@@ -49,10 +60,40 @@ body.lost #reconn{display:block}
   <button class="view-only" id="rc">우클릭</button>
   <button class="view-only" id="dbl">더블</button>
   <button class="view-only on" id="kbb">⌨</button>
+  <button class="view-only" id="toolbtn">🔧</button>
 </div>
 <div id="home"><div id="msg">노트북 찾는 중...</div></div>
 <div id="wrap"><img id="scr" alt="" decoding="async"><div id="reconn">다시 연결 중...</div></div>
 <div id="kb"></div>
+<div id="tools" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="tpanel">
+  <h3>📋 클립보드</h3>
+  <textarea id="cliptext" placeholder="붙여넣을 텍스트 입력..."></textarea>
+  <div class="trow"><button id="clipbtn">붙여넣기</button></div>
+  <hr class="tsep">
+  <h3>🖼 화질</h3>
+  <input type="range" id="qslider" min="10" max="95" value="50" step="5">
+  <div style="text-align:center;color:#9aa4af;font-size:13px;margin-bottom:8px"><span id="qlabel">50</span>%</div>
+  <hr class="tsep">
+  <h3>🌐 URL 열기</h3>
+  <input type="text" id="urltext" placeholder="https://...">
+  <div class="trow"><button id="urlbtn">열기</button></div>
+  <div class="trow" id="bookmarks">
+    <button class="bm" data-u="https://youtube.com">YouTube</button>
+    <button class="bm" data-u="https://google.com">Google</button>
+    <button class="bm" data-u="https://naver.com">Naver</button>
+  </div>
+  <hr class="tsep">
+  <h3>🔊 볼륨</h3>
+  <div class="trow"><button id="vdown">🔉 −</button><button id="vmute">🔇</button><button id="vup">🔊 +</button></div>
+  <hr class="tsep">
+  <h3>🎵 미디어</h3>
+  <div class="trow"><button id="mprev">⏮</button><button id="mplay">⏯</button><button id="mnext">⏭</button><button id="mstop">⏹</button></div>
+  <hr class="tsep">
+  <h3>🔒 잠금</h3>
+  <div class="trow"><button id="lockbtn">화면 잠금</button></div>
+</div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js"></script>
 <script>
 {
@@ -131,7 +172,7 @@ async function main() {
       updateBar();
       return;
     }
-    let d; try { d = await dec(p); } catch (e) { return; }
+    let d; try { d = await dec(p); } catch (e) { if (t.endsWith('/info')) $('msg').textContent = '🔴 복호화실패 len=' + p.length; return; }
     if (t.endsWith('/info')) {
       devices[dev] = devices[dev] || { online: true, mons: [] };
       devices[dev].mons = JSON.parse(DEC.decode(d));
@@ -229,6 +270,22 @@ async function main() {
   // 더블클릭 버튼: 토글 → 다음 탭/클릭이 더블클릭으로
   let dblMode = false;
   $('dbl').onclick = () => { dblMode = !dblMode; $('dbl').classList.toggle('on', dblMode); };
+
+  // 도구 패널
+  $('toolbtn').onclick = () => $('tools').classList.add('open');
+  $('clipbtn').onclick = () => { const t = $('cliptext').value; if (t) { send({ t: 'paste', text: t }); $('cliptext').value = ''; $('tools').classList.remove('open'); } };
+  $('qslider').oninput = () => $('qlabel').textContent = $('qslider').value;
+  $('qslider').onchange = () => send({ t: 'quality', q: +$('qslider').value });
+  $('urlbtn').onclick = () => { const u = $('urltext').value.trim(); if (u) { send({ t: 'open_url', url: u }); $('urltext').value = ''; } };
+  $('bookmarks').onclick = e => { const b = e.target.closest('.bm'); if (b) send({ t: 'open_url', url: b.dataset.u }); };
+  $('vup').onclick = () => send({ t: 'volume_up' });
+  $('vdown').onclick = () => send({ t: 'volume_down' });
+  $('vmute').onclick = () => send({ t: 'volume_mute' });
+  $('mplay').onclick = () => send({ t: 'media_play' });
+  $('mnext').onclick = () => send({ t: 'media_next' });
+  $('mprev').onclick = () => send({ t: 'media_prev' });
+  $('mstop').onclick = () => send({ t: 'media_stop' });
+  $('lockbtn').onclick = () => { send({ t: 'lock' }); $('tools').classList.remove('open'); };
 }
 main().catch(e => { st('오류', '#cf222e'); $('msg').textContent = String(e); });
 }
