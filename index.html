@@ -194,15 +194,13 @@ async function main() {
         // canvas 크기를 wrap에 맞추고 이미지를 가로 꽉 차게 그림
         const W = c.clientWidth, H = c.clientHeight;
         if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-        // 가로 꽉 차게 (세로는 비율 유지, 중앙 정렬)
-        const scale = W / bmp.width;
-        const dh = bmp.height * scale;
-        const dy = (H - dh) / 2;
-        ctx.fillStyle = '#000';
-        if (dy > 0) { ctx.fillRect(0, 0, W, dy); ctx.fillRect(0, dy + dh, W, H - dy - dh); }
-        ctx.drawImage(bmp, 0, dy < 0 ? 0 : dy, W, dy < 0 ? H : dh);
+        // cover fit: 화면을 꽉 채우되 비율 유지 (넘치는 부분은 잘림, 중앙 정렬)
+        const scale = Math.max(W / bmp.width, H / bmp.height);
+        const dw = bmp.width * scale, dh = bmp.height * scale;
+        const dx = (W - dw) / 2, dy = (H - dh) / 2;
+        ctx.drawImage(bmp, dx, dy, dw, dh);
         // close 전에 크기 저장 (close 후엔 width/height가 0이 될 수 있음)
-        scrLayout = { scale, dy: dy < 0 ? 0 : dy, dh: dy < 0 ? H : dh, bw: bmp.width, bh: bmp.height, cw: W, ch: H };
+        scrLayout = { scale, dx, dy, dw, dh, bw: bmp.width, bh: bmp.height, cw: W, ch: H };
         bmp.close();
       }).catch(() => {});
     }
@@ -342,15 +340,13 @@ async function main() {
     if (!scrLayout) return { x: clamp((e.clientX - rect.left) / rect.width), y: clamp((e.clientY - rect.top) / rect.height) };
     const L = scrLayout;
     if (zoom > 1 && baseR) {
-      // 줌 상태: 변환 역계산
       const cx = (e.clientX - baseR.left - baseR.width/2 - zpX) / (baseR.width * zoom) + 0.5;
       const cy = (e.clientY - baseR.top - baseR.height/2 - zpY) / (baseR.height * zoom) + 0.5;
-      // canvas 내 픽셀 위치
       const px = cx * L.cw, py = cy * L.ch;
-      return { x: clamp(px / L.cw), y: clamp((py - L.dy) / L.dh) };
+      return { x: clamp((px - L.dx) / L.dw), y: clamp((py - L.dy) / L.dh) };
     }
     const px = e.clientX - rect.left, py = e.clientY - rect.top;
-    return { x: clamp(px / L.cw), y: clamp((py - L.dy) / L.dh) };
+    return { x: clamp((px - L.dx) / L.dw), y: clamp((py - L.dy) / L.dh) };
   };
   let pid = null, start = null, last = null, acc = [0, 0], lastMove = 0, twoFingers = false;
   scr.addEventListener('pointerdown', e => {
