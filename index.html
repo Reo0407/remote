@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<title>untitled</title>
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" href="data:,">
+<title>ReoRemote</title>
 <style>
 body.hide>*{display:none!important}
 body.hide{background:#fff}
@@ -26,7 +27,7 @@ body.view #home{display:none}
 #msg{padding:30px 16px;text-align:center;color:#9aa4af}
 #wrap{display:none;flex:1;min-height:0;align-items:center;justify-content:center;background:#000;overflow:hidden;position:relative}
 body.view #wrap{display:flex}
-#scr{width:100%;height:100%;object-fit:contain;touch-action:none;display:block}
+#scr{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;touch-action:none;display:block;background:#000}
 #kb{display:none;flex:none;padding:4px;background:#15181b}
 body.view.kb #kb{display:block}
 .r{display:flex;gap:3px;margin-bottom:3px}
@@ -188,7 +189,7 @@ async function main() {
       hideReconn();
       const url = URL.createObjectURL(new Blob([d.subarray(1)], { type: 'image/jpeg' }));
       const tmp = new Image();
-      tmp.onload = () => { $('scr').src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url; };
+      tmp.onload = () => { const old = lastUrl; $('scr').src = url; lastUrl = url; if (old) requestAnimationFrame(() => URL.revokeObjectURL(old)); };
       tmp.onerror = () => URL.revokeObjectURL(url);
       tmp.src = url;
     }
