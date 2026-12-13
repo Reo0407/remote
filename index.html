@@ -194,8 +194,8 @@ async function main() {
         // canvas 크기를 wrap에 맞추고 이미지를 가로 꽉 차게 그림
         const W = c.clientWidth, H = c.clientHeight;
         if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-        // cover fit: 화면을 꽉 채우되 비율 유지 (넘치는 부분은 잘림, 중앙 정렬)
-        const scale = Math.max(W / bmp.width, H / bmp.height);
+        // contain fit: 전체 화면이 다 보이게 (비율 유지, 남는 부분은 검정)
+        const scale = Math.min(W / bmp.width, H / bmp.height);
         const dw = bmp.width * scale, dh = bmp.height * scale;
         const dx = (W - dw) / 2, dy = (H - dh) / 2;
         ctx.drawImage(bmp, dx, dy, dw, dh);
