@@ -231,13 +231,16 @@ async function main() {
   $('zoomBadge').addEventListener('dblclick', e => { e.preventDefault(); zoom = 1; zpX = 0; zpY = 0; applyZ(); baseR = null; });
 
   function show(dev, i) {
+    // 기존 디바이스에 stream_stop 먼저 보내고 curDev 변경 (순서 중요!)
+    if (i < 0 && curDev) send({ t: 'stream_stop' }, curDev);
     curDev = i < 0 ? null : dev;
     view = i;
     lastFrame = Date.now();
     hideReconn();
     zoom = 1; zpX = 0; zpY = 0; applyZ(); baseR = null;
     document.body.classList.toggle('view', i >= 0);
-    if (i < 0) $('scr').removeAttribute('src');
+    if (i >= 0) send({ t: 'stream_start' }, dev);
+    else $('scr').removeAttribute('src');
     updateBar(); ping();
   }
   $('back').onclick = () => show(null, -1);
