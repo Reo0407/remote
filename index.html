@@ -27,7 +27,7 @@ body.view #home{display:none}
 #msg{padding:30px 16px;text-align:center;color:#9aa4af}
 #wrap{display:none;flex:1;min-height:0;align-items:center;justify-content:center;background:#000;overflow:hidden;position:relative}
 body.view #wrap{display:flex}
-#scr{max-width:100%;max-height:100%;touch-action:none;display:block}
+#scr{width:100%;height:100%;object-fit:contain;touch-action:none;display:block}
 #kb{display:none;flex:none;padding:4px;background:#15181b}
 body.view.kb #kb{display:block}
 .r{display:flex;gap:3px;margin-bottom:3px}
@@ -236,7 +236,14 @@ async function main() {
   const scr = $('scr');
   let rect = null;
   const clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
-  const pos = e => ({ x: clamp((e.clientX - rect.left) / rect.width), y: clamp((e.clientY - rect.top) / rect.height) });
+  // object-fit:contain 보정: 이미지 실제 표시 영역 기준 좌표 계산
+  const pos = e => {
+    const iw = scr.naturalWidth || 1, ih = scr.naturalHeight || 1;
+    const s = Math.min(rect.width / iw, rect.height / ih);
+    const dw = iw * s, dh = ih * s;
+    const ox = (rect.width - dw) / 2, oy = (rect.height - dh) / 2;
+    return { x: clamp((e.clientX - rect.left - ox) / dw), y: clamp((e.clientY - rect.top - oy) / dh) };
+  };
   let pid = null, start = null, last = null, acc = [0, 0], lastMove = 0;
   scr.addEventListener('pointerdown', e => {
     if (pid !== null) return; e.preventDefault(); pid = e.pointerId; scr.setPointerCapture(pid);
