@@ -121,8 +121,8 @@ try { if (m) localStorage.setItem('reoKey', m[1]); raw = m ? m[1] : localStorage
 if (m) history.replaceState(null, '', location.pathname);
 
 async function main() {
-  if (!raw) return;
   document.body.classList.remove('hide');
+  if (!raw) { $('msg').textContent = '🔑 키가 없습니다 — 아래 링크로 접속하세요'; $('msg').innerHTML += '<br><a href="https://reo0407.github.io/remote/#k=UmVvMDQwN19NaW5pR2FtZQ" style="color:#58a6ff;word-break:break-all">reo0407.github.io/remote/#k=UmVvMDQwN19NaW5pR2FtZQ</a>'; return; }
   const kb = b64(raw);
   const key = await crypto.subtle.importKey('raw', kb, 'AES-GCM', false, ['encrypt', 'decrypt']);
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', kb));
